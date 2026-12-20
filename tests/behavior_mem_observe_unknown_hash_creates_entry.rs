@@ -1,6 +1,7 @@
 //! `MemStore::observe` on an unknown hash creates a store entry; `FsStore` does not.
 //!
-//! Crate: iroh-blobs 0.103.0.
+//! Crate: iroh-blobs 0.105.0. The source links below point at 0.103.0, where the
+//! behavior was first recorded.
 //!
 //! Source:
 //! - MemStore observe handler calls `get_or_create_entry`:
@@ -13,10 +14,12 @@
 //! On a hash that was never added, both stores return an empty, incomplete
 //! first bitfield (size 0, no ranges, `is_complete() == false`). The side
 //! effect differs. After the observe, `MemStore` reports the hash as
-//! `BlobStatus::Partial { size: None }`, lists it in `blobs().list()`, and
-//! answers `export_bao` with `LeafHashMismatch(0)` rather than `NotFound`.
-//! `FsStore` still reports `NotFound` and `export_bao` returns a `NotFound`
-//! io error.
+//! `BlobStatus::Partial { size: None }` and lists it in `blobs().list()`, beside
+//! the empty blob that a new `MemStore` already holds. `export_bao` returns a
+//! `NotFound` io error. `FsStore` still reports `NotFound`.
+//!
+//! At 0.103.0, `MemStore`'s `export_bao` answered `LeafHashMismatch(0)` here
+//! rather than `NotFound`, and `list()` held only the observed hash.
 //!
 //! The test asserts that current behavior. It passes at the pinned version.
 
@@ -69,8 +72,10 @@ async fn mem_observe_creates_partial_entry() -> anyhow::Result<()> {
     println!("mem after observe: status={status:?} listed={listed:?} export_bao={export_err}");
 
     assert_eq!(status, BlobStatus::Partial { size: None });
+    // A new `MemStore` already lists the empty blob, so only the other entries count.
+    let listed: Vec<Hash> = listed.into_iter().filter(|h| *h != Hash::EMPTY).collect();
     assert_eq!(listed, vec![hash]);
-    assert!(export_err.contains("LeafHashMismatch"), "{export_err}");
+    assert!(export_err.contains("NotFound"), "{export_err}");
     Ok(())
 }
 
