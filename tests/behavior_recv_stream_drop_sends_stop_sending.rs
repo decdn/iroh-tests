@@ -1,6 +1,10 @@
 //! Dropping an unfinished `RecvStream` sends `STOP_SENDING` with error code 0.
 //!
-//! Crates: iroh 1.3.0 (re-exports the noq stream types), noq 1.3.0.
+//! Crates: iroh 1.3.0 (re-exports the noq stream types), noq 1.3.0, where this was written;
+//! the source links point there.
+//!
+//! Status: still current. At iroh 1.7.0 and noq 1.7.0, the current pins, the test passes with
+//! the same results.
 //!
 //! Upstream source at the release commit:
 //! - `impl Drop for RecvStream` calls `stop(0)` unless all data was read or the connection
@@ -18,7 +22,7 @@
 //! indistinguishable from an application that calls `stop(0u32.into())` on purpose. It
 //! passes today and fails if noq changes the implicit stop code or stops sending it.
 //!
-//! Observed at the pinned versions: `stopped()` resolves to `Ok(Some(0))` and the next
+//! Observed at 1.3.0: `stopped()` resolves to `Ok(Some(0))` and the next
 //! `write` returns `Err(Stopped(0))`.
 
 use std::time::Duration;

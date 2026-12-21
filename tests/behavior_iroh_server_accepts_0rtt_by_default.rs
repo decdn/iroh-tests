@@ -1,6 +1,10 @@
 //! An iroh server that never opts into 0-RTT still accepts and delivers 0-RTT data.
 //!
-//! Crates: iroh 1.3.0, noq 1.3.0.
+//! Crates: iroh 1.3.0, noq 1.3.0, where this was written; the source links point there.
+//!
+//! Status: still current. The tests also pass at iroh 1.7.0 and noq 1.7.0, the current pins:
+//! 20 of 20 resumptions go 0-RTT and are accepted, and with a server-side `into_0rtt`,
+//! `is_0rtt` is true in 20 of 20 (Linux loopback).
 //!
 //! Upstream source at the release commits:
 //! - iroh sets `max_early_data_size = u32::MAX` on every server TLS config:

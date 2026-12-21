@@ -1,6 +1,9 @@
 //! `status()` reports `Partial { size: None }` while `observe()` already carries the size.
 //!
-//! Crate: iroh-blobs 0.103.0.
+//! Crate: iroh-blobs 0.103.0, where this was written; the source links point there.
+//!
+//! Status: still current. The test also passes at iroh-blobs 0.105.0, the current pin, with the
+//! same results.
 //!
 //! Source:
 //! - MemStore `BlobStatus` handler returns `Partial { size: bitfield.validated_size() }`:
@@ -21,7 +24,7 @@
 //! remaining fetch is available only through `observe()`, as an unverified
 //! value, and `status()` hides it.
 //!
-//! Observed at the pinned version: passes on both stores.
+//! Observed at 0.103.0: passes on both stores.
 
 use std::time::Duration;
 

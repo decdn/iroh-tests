@@ -1,6 +1,9 @@
 //! `Router::shutdown` waits on `ProtocolHandler::shutdown` with no deadline.
 //!
-//! Crate: iroh 1.3.0.
+//! Crate: iroh 1.3.0, where this was written; the source links point there.
+//!
+//! Status: still current. At iroh 1.7.0, the current pin, the test passes with the same
+//! results.
 //!
 //! Upstream source at the release commit:
 //! - `Router::shutdown` awaits the accept-loop task:
@@ -17,7 +20,7 @@
 //! `router.shutdown()` does not return within 3 s, and that the endpoint stays open. It
 //! passes today and fails if iroh adds a deadline to handler shutdown.
 //!
-//! Observed at the pinned version: `router.shutdown()` times out after 3 s and
+//! Observed at 1.3.0: `router.shutdown()` times out after 3 s and
 //! `endpoint.is_closed()` is still `false`.
 
 use std::time::Duration;

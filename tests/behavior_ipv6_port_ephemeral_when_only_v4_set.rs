@@ -1,6 +1,10 @@
 //! With only an IPv4 bind address on a fixed port, the IPv6 socket binds an ephemeral port.
 //!
-//! Crate: iroh 1.3.0.
+//! Crate: iroh 1.3.0, where this was written; the source links point there.
+//!
+//! Status: still current. At iroh 1.7.0, the current pin, the default IPv6 transport is still
+//! `[::]:0` and optional, and a user address still replaces only the default of its own
+//! family. The test skips on a host that cannot bind an IPv6 socket.
 //!
 //! Upstream source at the release commit:
 //! - every builder starts with a default IPv4 transport and a default IPv6 transport:
@@ -18,7 +22,7 @@
 //! port. It passes today and fails if iroh reuses the IPv4 port for IPv6 or stops binding
 //! the default IPv6 socket. The test returns early when the host cannot bind `[::]`.
 //!
-//! Observed at the pinned version (macOS, dual stack): the IPv4 socket is on the requested
+//! Observed at 1.3.0 (macOS, dual stack): the IPv4 socket is on the requested
 //! port and the IPv6 socket is on `[::]` with a different, OS-assigned port.
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};

@@ -1,7 +1,9 @@
 //! `MemStore::observe` on an unknown hash creates a store entry; `FsStore` does not.
 //!
-//! Crate: iroh-blobs 0.105.0. The source links below point at 0.103.0, where the
-//! behavior was first recorded.
+//! Crate: iroh-blobs 0.103.0, where this was written; the source links point there.
+//!
+//! Status: still current, with one change. At iroh-blobs 0.105.0, the current pin, `observe`
+//! still creates the entry, but `export_bao` on it returns `NotFound`; see below.
 //!
 //! Source:
 //! - MemStore observe handler calls `get_or_create_entry`:
@@ -21,7 +23,7 @@
 //! At 0.103.0, `MemStore`'s `export_bao` answered `LeafHashMismatch(0)` here
 //! rather than `NotFound`, and `list()` held only the observed hash.
 //!
-//! The test asserts that current behavior. It passes at the pinned version.
+//! The test asserts the behavior at 0.105.0 and passes there.
 
 use std::time::Duration;
 

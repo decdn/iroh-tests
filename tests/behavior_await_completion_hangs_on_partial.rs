@@ -1,6 +1,9 @@
 //! `observe(hash).await_completion()` never resolves for a partial blob that nobody is filling.
 //!
-//! Crate: iroh-blobs 0.103.0.
+//! Crate: iroh-blobs 0.103.0, where this was written; the source links point there.
+//!
+//! Status: still current. The test also passes at iroh-blobs 0.105.0, the current pin, with the
+//! same results.
 //!
 //! Source: `ObserveProgress::await_completion` loops over the bitfield stream
 //! until an item `is_complete()`, and the stream stays open while the entry
@@ -15,7 +18,7 @@
 //! completion, not a query of the current state. A caller who wants "is this
 //! blob complete now" must take the first `observe()` item or use `status()`.
 //!
-//! Observed at the pinned version: passes on both stores.
+//! Observed at 0.103.0: passes on both stores.
 
 use std::time::Duration;
 

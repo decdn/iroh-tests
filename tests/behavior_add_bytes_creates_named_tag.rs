@@ -1,6 +1,9 @@
 //! Awaiting `add_bytes(..)` directly creates a persistent tag; `.temp_tag()` does not.
 //!
-//! Crate: iroh-blobs 0.103.0.
+//! Crate: iroh-blobs 0.103.0, where this was written; the source links point there.
+//!
+//! Status: still current. The test also passes at iroh-blobs 0.105.0, the current pin, with the
+//! same results.
 //!
 //! Source: `impl IntoFuture for AddProgress` resolves through `with_tag()`,
 //! which calls `tags.create(..)` and so writes a persistent tag named
@@ -15,7 +18,7 @@
 //! A caller who writes `store.add_bytes(data).await?` to get the hash leaks a
 //! tag per call, and that tag protects the blob from GC until it is deleted.
 //!
-//! Observed at the pinned version: passes.
+//! Observed at 0.103.0: passes.
 
 use std::io;
 use std::time::Duration;

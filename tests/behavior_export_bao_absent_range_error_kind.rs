@@ -1,6 +1,10 @@
 //! `export_bao` on an absent range reports a hash mismatch or EOF, not "range not present".
 //!
-//! Crate: iroh-blobs 0.103.0 (with bao-tree 0.16.1).
+//! Crate: iroh-blobs 0.103.0 (with bao-tree 0.16.1), where this was written; the source links
+//! point there.
+//!
+//! Status: still current. The test also passes at iroh-blobs 0.105.0 with bao-tree 0.17.0, the
+//! current pins, with the same error items.
 //!
 //! Source:
 //! - MemStore `export_bao` passes the partial entry straight to
@@ -28,7 +32,7 @@
 //! corruption or a short read, and a caller cannot tell it from a damaged
 //! store without also calling `observe()`.
 //!
-//! Observed at the pinned version: passes on both stores.
+//! Observed at 0.103.0: passes on both stores.
 
 use std::time::Duration;
 
