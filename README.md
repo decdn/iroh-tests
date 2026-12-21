@@ -4,9 +4,9 @@ Reproductions for issues found while building [deCDN](https://github.com/decdn) 
 [iroh](https://github.com/n0-computer/iroh), [iroh-blobs](https://github.com/n0-computer/iroh-blobs),
 [noq](https://github.com/n0-computer/noq) and [bao-tree](https://github.com/n0-computer/bao-tree).
 
-**Start with [FEEDBACK.md](FEEDBACK.md):** 28 items, one per section, each with its test, the
-upstream source lines and the workaround in deCDN. It is the report as of 2026-09-30, at iroh
-1.3.0, noq 1.3.0, iroh-blobs 0.103.0 and bao-tree 0.16.1.
+**Start with [FEEDBACK.md](FEEDBACK.md):** 29 items, one per section, each with its test, the
+upstream source lines and the workaround in deCDN. It is current at the pins below, and names
+the release that fixed each fixed bug.
 
 Every test pins exact releases: iroh 1.7.0, noq 1.7.0, iroh-blobs 0.105.0, bao-tree 0.17.0.
 Each file's module doc links the upstream source lines at the release it was written against
@@ -46,15 +46,15 @@ and 127.0.0.5, which Linux routes to loopback; on macOS, add them as aliases of 
 These `bug_` tests failed at iroh 1.3.0, noq 1.3.0, iroh-blobs 0.103.0 and bao-tree 0.16.1, and
 pass at the current pins. Each stays as a regression test.
 
-| Test | Crate | What went wrong |
+| Test | Fixed in | What went wrong |
 | --- | --- | --- |
-| [`bug_endpoint_close_after_runtime_drop`](tests/bug_endpoint_close_after_runtime_drop.rs) | iroh / noq | `Endpoint::close` did not return once the runtime that drove a connection was dropped (20 of 20 rounds hung). |
-| [`bug_second_fsstore_open_deadlocks`](tests/bug_second_fsstore_open_deadlocks.rs) | iroh-blobs | `FsStore::load` hung on a setup error (a second open of the same directory, or a root that is a regular file) instead of returning it. |
-| [`bug_add_stream_swallows_error`](tests/bug_add_stream_swallows_error.rs) | iroh-blobs | `add_stream` with a source stream that yields `Err` hung and never reported the error. |
-| [`bug_export_bao_stream_ends_without_terminal_item`](tests/bug_export_bao_stream_ends_without_terminal_item.rs) | iroh-blobs | A `MemStore` shutdown mid-export ended the `export_bao` stream with no `Done` or `Error`; `data_to_vec` returned `Ok` with 0 of 8 MiB. |
-| [`bug_hash_from_str_panics`](tests/bug_hash_from_str_panics.rs) | iroh-blobs | `Hash::from_str` panicked on wrong-length input instead of returning `Err`. |
-| [`bug_bao_tree_async_encode_empty_ranges`](tests/bug_bao_tree_async_encode_empty_ranges.rs) | bao-tree | Empty `ChunkRanges` panicked the fsm encoder and both decoders in debug builds; in release the sync and fsm encoders disagreed and the sync output did not decode. |
-| [`bug_bitfield_total_bytes_underflow`](tests/bug_bitfield_total_bytes_underflow.rs) | iroh-blobs | `Bitfield::total_bytes` overflowed on a range past `size` (panicked in debug, returned a huge value in release). |
+| [`bug_endpoint_close_after_runtime_drop`](tests/bug_endpoint_close_after_runtime_drop.rs) | noq 1.4.0 | `Endpoint::close` did not return once the runtime that drove a connection was dropped (20 of 20 rounds hung). |
+| [`bug_second_fsstore_open_deadlocks`](tests/bug_second_fsstore_open_deadlocks.rs) | iroh-blobs 0.104.0 | `FsStore::load` hung on a setup error (a second open of the same directory, or a root that is a regular file) instead of returning it. |
+| [`bug_add_stream_swallows_error`](tests/bug_add_stream_swallows_error.rs) | iroh-blobs 0.104.0 | `add_stream` with a source stream that yields `Err` hung and never reported the error. |
+| [`bug_export_bao_stream_ends_without_terminal_item`](tests/bug_export_bao_stream_ends_without_terminal_item.rs) | iroh-blobs 0.104.0 | A `MemStore` shutdown mid-export ended the `export_bao` stream with no `Done` or `Error`; `data_to_vec` returned `Ok` with 0 of 8 MiB. |
+| [`bug_hash_from_str_panics`](tests/bug_hash_from_str_panics.rs) | iroh-blobs 0.104.0 | `Hash::from_str` panicked on wrong-length input instead of returning `Err`. |
+| [`bug_bao_tree_async_encode_empty_ranges`](tests/bug_bao_tree_async_encode_empty_ranges.rs) | bao-tree 0.17.0 | Empty `ChunkRanges` panicked the fsm encoder and both decoders in debug builds; in release the sync and fsm encoders disagreed and the sync output did not decode. |
+| [`bug_bitfield_total_bytes_underflow`](tests/bug_bitfield_total_bytes_underflow.rs) | iroh-blobs 0.104.0 | `Bitfield::total_bytes` overflowed on a range past `size` (panicked in debug, returned a huge value in release). |
 
 ## Current behavior behind a request (pass today)
 

@@ -1,6 +1,10 @@
 //! Empty `ChunkRanges` panic the async encoder and both decoders in debug builds.
 //!
-//! Crate: bao-tree 0.16.1 (feature `tokio_fsm`).
+//! Crate: bao-tree 0.16.1 (feature `tokio_fsm`), where this was written.
+//!
+//! Status: fixed upstream. The test fails at bao-tree 0.16.1 and passes from bao-tree 0.17.0, the next release, so it
+//! passes at the current pins and stays as a regression test.
+//! The "Fails" notes below describe 0.16.1.
 //!
 //! Upstream source at the 0.16.1 release commit:
 //! - `PreOrderPartialChunkIterRef::next` asserts non-empty ranges:

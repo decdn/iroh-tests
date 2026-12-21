@@ -1,6 +1,10 @@
 //! `Endpoint::close` hangs after the runtime that drove a connection is dropped.
 //!
-//! Crates: iroh 1.3.0, noq 1.3.0.
+//! Crates: iroh 1.3.0, noq 1.3.0, where this was written.
+//!
+//! Status: fixed upstream in noq 1.4.0. With iroh held at 1.3.0, the test fails with
+//! noq 1.3.0 and passes with noq 1.4.0 and later. It passes at the current pins and
+//! stays as a regression test.
 //!
 //! Upstream source at the release commits:
 //! - noq spawns the `ConnectionDriver` with the endpoint runtime:
@@ -23,7 +27,7 @@
 //! asserts that every close completes. A control test runs the same flow without the
 //! runtime drop.
 //!
-//! Observed at the pinned versions: the control close completes in about 2 ms. After the
+//! Observed at iroh 1.3.0 and noq 1.3.0: the control close completes in about 2 ms. After the
 //! runtime drop, 20 of 20 concurrent rounds hang past the 5 s deadline (three runs). A
 //! single sequential round hangs in most runs, not all (5 of 6 runs with a 10 s deadline).
 //! `RUST_LOG=iroh::socket=trace` shows `socket closing...` and

@@ -1,24 +1,48 @@
 # iroh feedback from deCDN
 
-As of 2026-09-30.
+As of 2026-12-21. First written on 2026-09-30 against iroh 1.3.0, and updated for iroh 1.7.0.
 
-deCDN is a paid content delivery network built on iroh: nodes cache BLAKE3 blobs in an iroh-blobs `FsStore` and serve verified byte ranges over iroh QUIC, including ranges of blobs that are still filling. This doc lists 28 things we hit, one per section: 7 bugs, 9 surprising behaviors that back a docs or API request, and 12 API or build requests.
+deCDN is a paid content delivery network built on iroh: nodes cache BLAKE3 blobs in an iroh-blobs `FsStore` and serve verified byte ranges over iroh QUIC, including ranges of blobs that are still filling. This doc lists 29 things we hit, one per section: 8 bugs, 9 surprising behaviors that back a docs or API request, and 12 API or build requests. Seven of the bugs are fixed in releases since the first version of this doc; one is open.
 
-**Versions:** [iroh](https://github.com/n0-computer/iroh) 1.3.0, [noq](https://github.com/n0-computer/noq) 1.3.0, [iroh-blobs](https://github.com/n0-computer/iroh-blobs) 0.103.0, [bao-tree](https://github.com/n0-computer/bao-tree) 0.16.1. Code links point to the commit each release was published from.
+**Versions:** [iroh](https://github.com/n0-computer/iroh) 1.7.0, [noq](https://github.com/n0-computer/noq) 1.7.0, [iroh-blobs](https://github.com/n0-computer/iroh-blobs) 0.105.0, [bao-tree](https://github.com/n0-computer/bao-tree) 0.17.0. Code links point to the commit of the release each item was written against: 1.7.0 for item 1, and iroh 1.3.0, noq 1.3.0, iroh-blobs 0.103.0 and bao-tree 0.16.1 for the rest. Every open item still holds at the current versions.
 
-**Tests:** every bug and behavior item links a test in [decdn/iroh-tests](https://github.com/decdn/iroh-tests), a small Rust package pinned to exactly these versions. Run `cargo test --no-fail-fast`; the whole suite finishes in about 40 s and needs no network.
+**Tests:** every bug and behavior item links a test in [decdn/iroh-tests](https://github.com/decdn/iroh-tests), a small Rust package pinned to exactly these versions. Run `cargo test --no-fail-fast`; the whole suite finishes in about 35 s and needs no network.
 
-- **Bug** items link a `bug_*` test that asserts the correct behavior and **fails** today. If it starts passing after a bump, the bug is fixed.
+- **Bug** items link a `bug_*` test that asserts the correct behavior. It **fails** while the bug is open and passes once it is fixed. The tests of fixed bugs stay as regression tests.
 - **Behavior** items link a `behavior_*` test that asserts today's behavior and **passes**. It documents the fact behind the request.
 - **API** items name a missing or private capability, with a link to the source that shows it.
 
 We are glad to turn any item into an issue or a PR.
 
-## Bugs
+## Open bugs
 
-### 1. `Endpoint::close` hangs after a connection's runtime is dropped
+### 1. A second `Retry` redirects the handshake, and the dial fails with `INVALID_TOKEN`
+
+**noq / iroh · Bug · Test:** [`bug_retry_token_two_source_addresses`](https://github.com/decdn/iroh-tests/blob/main/tests/bug_retry_token_two_source_addresses.rs), 20 of 20 dials fail; the same faults on one path connect 20 of 20.
+
+While a remote has no selected path, iroh sends each client Initial to every known address of it ([`remote_state.rs:793-845`](https://github.com/n0-computer/iroh/blob/21eba9a79aacee3542db5ca2e820c8414e36f26f/iroh/src/socket/remote_map/remote_state.rs#L793-L845)). A client with two interfaces thus sends its first flight from two source addresses. A server under load answers each with a `Retry`, and each token is valid only for the address it went to ([`token.rs:152-154`](https://github.com/n0-computer/noq/blob/192aa482b8f4cdbf39f97b757cebb6b4a787f023/noq-proto/src/token.rs#L152-L154)). The client takes the first `Retry` and must discard the second. But while handshaking, `handle_packet` moves path 0 to the source of any packet that `decrypt_packet` accepts ([`connection/mod.rs:4386-4403`](https://github.com/n0-computer/noq/blob/192aa482b8f4cdbf39f97b757cebb6b4a787f023/noq-proto/src/connection/mod.rs#L4386-L4403)), and `decrypt_packet` returns `Ok` for a `Retry`, which is unprotected ([`packet_crypto.rs:229-232`](https://github.com/n0-computer/noq/blob/192aa482b8f4cdbf39f97b757cebb6b4a787f023/noq-proto/src/connection/packet_crypto.rs#L229-L232)). So the second `Retry` moves the path before `process_decrypted_packet` discards it ([`connection/mod.rs:4656-4666`](https://github.com/n0-computer/noq/blob/192aa482b8f4cdbf39f97b757cebb6b4a787f023/noq-proto/src/connection/mod.rs#L4656-L4666)). The next Initial takes the first token to the second address, and the server closes the connection with `INVALID_TOKEN` ([`endpoint.rs:508-520`](https://github.com/n0-computer/noq/blob/192aa482b8f4cdbf39f97b757cebb6b4a787f023/noq-proto/src/endpoint.rs#L508-L520)).
+
+The second `Retry` must land before a Handshake packet ends the client's Initial phase. Loss of the Initial that carries the first token gives it time: with 10% random loss on both paths, 10 of 200 dials failed. With no loss, 1 of 20 failed on loopback. The test makes the order fixed with two UDP forwarders.
+
+**Impact:** a deCDN node answers with `Retry` while a flood of unfinished handshakes fills its cap. During such a flood, about 1 in 10 dials from clients with two direct addresses failed, and nearly all failed when packets were lost.
+
+**Workaround:** none; the client dials again.
+
+**In deCDN:** [decdn#3287](https://github.com/decdn/decdn/pull/3287), the handshake cap that answers with `Retry`.
+
+**Ask:** move path 0 only for the `Retry` that the client accepts. We tested this: skip `Header::Retry` in the handshake migration of `handle_packet`, and move the path in the `Retry` branch of `process_decrypted_packet` after its checks, when `allow_server_migration` holds. All 20 dials then connect. Skipping the migration for a `Retry` alone is not enough: path 0 keeps the address that iroh maps the remote to, and iroh sends the first token to every address.
+
+**Upstream:** [iroh#4114](https://github.com/n0-computer/iroh/issues/4114) reported this for multi-homed hosts. It was closed in June 2026 as no longer reproducible, with [noq#608](https://github.com/n0-computer/noq/pull/608) as the likely fix. noq#608 moves the handshake migration after authentication, but a `Retry` counts as authenticated there.
+
+## Fixed since 2026-09-30
+
+Each of these tests fails at the release named in its item and passes from the fix release on. They stay as regression tests. We found the fix release by running each test against every release in between.
+
+### 2. `Endpoint::close` hangs after a connection's runtime is dropped
 
 **iroh / noq · Bug · Test:** [`bug_endpoint_close_after_runtime_drop`](https://github.com/decdn/iroh-tests/blob/main/tests/bug_endpoint_close_after_runtime_drop.rs), 20 of 20 closes hang; the control closes in about 2 ms.
+
+**Status:** fixed in noq 1.4.0. With iroh held at 1.3.0, the test fails with noq 1.3.0 and passes with noq 1.4.0.
 
 iroh spawns each connection's driver onto the caller's current tokio runtime ([`runtime.rs:78-96`](https://github.com/n0-computer/iroh/blob/0072d7d84b233f9e7185eb676f049beaf557ac03/iroh/src/runtime.rs#L78-L96)). If that runtime is dropped while the connection is open, noq's `State::drop` sends only a drained event ([`connection.rs:1957-1964`](https://github.com/n0-computer/noq/blob/c1f411562e6078852749b8bcf1190523096a107f/noq/src/connection.rs#L1957-L1964)). The endpoint decrements `active_connections` only on a draining event ([`endpoint.rs:647-656`](https://github.com/n0-computer/noq/blob/c1f411562e6078852749b8bcf1190523096a107f/noq/src/endpoint.rs#L647-L656)), so `wait_all_draining` ([`endpoint.rs:410-421`](https://github.com/n0-computer/noq/blob/c1f411562e6078852749b8bcf1190523096a107f/noq/src/endpoint.rs#L410-L421)), awaited by `Endpoint::close` ([`socket.rs:1159-1161`](https://github.com/n0-computer/iroh/blob/0072d7d84b233f9e7185eb676f049beaf557ac03/iroh/src/socket.rs#L1159-L1161)), never returns. With a single connection the hang shows in about 5 of 6 runs; the test runs 20 rounds to make it deterministic.
 
@@ -32,9 +56,11 @@ iroh spawns each connection's driver onto the caller's current tokio runtime ([`
 
 **Upstream:** [iroh#4604](https://github.com/n0-computer/iroh/issues/4604)
 
-### 2. `FsStore::load` hangs on a setup error
+### 3. `FsStore::load` hangs on a setup error
 
 **iroh-blobs · Bug · Test:** [`bug_second_fsstore_open_deadlocks`](https://github.com/decdn/iroh-tests/blob/main/tests/bug_second_fsstore_open_deadlocks.rs), both cases hang past 10 s.
+
+**Status:** fixed in iroh-blobs 0.104.0. The test fails at 0.103.0 and 0.103.1.
 
 A second `FsStore::load` on a directory that an open store holds hangs, and so does `FsStore::load` on a root path that is a regular file. A stack sample of the hung process shows `Actor::new` ([`fs.rs:678`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/store/fs.rs#L678)) failing, then dropping the store's own runtime from a task that runs on that runtime: `RtWrapper` drop, `block_in_place`, `BlockingPool::shutdown`, `Receiver::wait`, with every other thread idle. Any error during actor setup therefore turns into a deadlock.
 
@@ -46,9 +72,11 @@ A second `FsStore::load` on a directory that an open store holds hangs, and so d
 
 **Upstream:** [iroh-blobs#252](https://github.com/n0-computer/iroh-blobs/issues/252), with our repro in [a comment](https://github.com/n0-computer/iroh-blobs/issues/252#issuecomment-6166866518)
 
-### 3. `add_stream` hangs on a source stream error
+### 4. `add_stream` hangs on a source stream error
 
 **iroh-blobs · Bug · Test:** [`bug_add_stream_swallows_error`](https://github.com/decdn/iroh-tests/blob/main/tests/bug_add_stream_swallows_error.rs), pending after 10 s on both `MemStore` and `FsStore`.
+
+**Status:** fixed in iroh-blobs 0.104.0. The test fails at 0.103.0 and 0.103.1.
 
 In [`api/blobs.rs:273-313`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/api/blobs.rs#L273-L313), the send future uses `item?`, so a yielded `Err` ends it without sending `Done`. The sender stays alive until `tokio::join!(send, recv)` returns, and `recv` waits on the store, so `temp_tag()` never resolves. The caller gets neither the source's `io::Error` nor a hash.
 
@@ -62,9 +90,11 @@ In [`api/blobs.rs:273-313`](https://github.com/n0-computer/iroh-blobs/blob/e82cb
 
 **Upstream:** [iroh-blobs#286](https://github.com/n0-computer/iroh-blobs/issues/286)
 
-### 4. A `MemStore` export ends silently when the store shuts down
+### 5. A `MemStore` export ends silently when the store shuts down
 
 **iroh-blobs · Bug · Test:** [`bug_export_bao_stream_ends_without_terminal_item`](https://github.com/decdn/iroh-tests/blob/main/tests/bug_export_bao_stream_ends_without_terminal_item.rs), fails in 3 of 3 runs.
+
+**Status:** fixed in iroh-blobs 0.104.0. The test fails at 0.103.0 and 0.103.1.
 
 On an 8 MiB blob, `shutdown()` after the third item ends the `export_bao(..).stream()` after 4 items, the last one a `Parent`, with no `Done` or `Error`. `data_to_vec()` with an immediate shutdown returns **`Ok` with 0 of 8,388,608 bytes**, because a closed channel counts as a normal end ([`api/blobs.rs:1092-1107`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/api/blobs.rs#L1092-L1107), [`1187-1201`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/api/blobs.rs#L1187-L1201)). `FsStore` finishes the export before it shuts down, so it does not show this.
 
@@ -76,9 +106,11 @@ On an 8 MiB blob, `shutdown()` after the third item ends the `export_bao(..).str
 
 **Upstream:** [iroh-blobs#287](https://github.com/n0-computer/iroh-blobs/issues/287)
 
-### 5. `Hash::from_str` panics on wrong-length input
+### 6. `Hash::from_str` panics on wrong-length input
 
 **iroh-blobs · Bug · Test:** [`bug_hash_from_str_panics`](https://github.com/decdn/iroh-tests/blob/main/tests/bug_hash_from_str_panics.rs), 7 of 7 malformed inputs panic.
+
+**Status:** fixed in iroh-blobs 0.104.0. The test fails at 0.103.0 and 0.103.1.
 
 In [`hash.rs:151-172`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/hash.rs#L151-L172), only input of exactly 64 characters takes the hex path. Everything else goes to `BASE32_NOPAD.decode_mut` with a fixed 32-byte buffer, and data-encoding panics on the length mismatch. The empty string, `"abc"`, 51 or 53 base32 characters, and 63 or 65 hex characters all panic.
 
@@ -88,11 +120,13 @@ In [`hash.rs:151-172`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbda
 
 **Ask:** check `BASE32_NOPAD.decode_len(input.len())` against 32 before `decode_mut` and return a parse error.
 
-**Upstream:** fixed on `main` by [iroh-blobs#282](https://github.com/n0-computer/iroh-blobs/pull/282) (reported as [#277](https://github.com/n0-computer/iroh-blobs/issues/277)), not yet in a release. The test passes once a release includes it.
+**Upstream:** fixed by [iroh-blobs#282](https://github.com/n0-computer/iroh-blobs/pull/282) (reported as [#277](https://github.com/n0-computer/iroh-blobs/issues/277)).
 
-### 6. Empty `ChunkRanges` panic bao-tree's encoder and decoders
+### 7. Empty `ChunkRanges` panic bao-tree's encoder and decoders
 
 **bao-tree · Bug · Test:** [`bug_bao_tree_async_encode_empty_ranges`](https://github.com/decdn/iroh-tests/blob/main/tests/bug_bao_tree_async_encode_empty_ranges.rs), 3 of 4 cases fail.
+
+**Status:** fixed in bao-tree 0.17.0. The test fails at 0.16.1.
 
 The pre-order chunk iterator has `debug_assert!(!ranges.is_empty())` ([`iter.rs:547`](https://github.com/n0-computer/bao-tree/blob/2be9abd144783455606424424c29bd3a57f926f8/src/iter.rs#L547)). The sync encoder short-circuits empty ranges ([`io/sync.rs:484-486`](https://github.com/n0-computer/bao-tree/blob/2be9abd144783455606424424c29bd3a57f926f8/src/io/sync.rs#L484-L486)); the fsm encoder ([`io/fsm.rs:586-599`](https://github.com/n0-computer/bao-tree/blob/2be9abd144783455606424424c29bd3a57f926f8/src/io/fsm.rs#L586-L599)) and both decoders ([`io/sync.rs:321-339`](https://github.com/n0-computer/bao-tree/blob/2be9abd144783455606424424c29bd3a57f926f8/src/io/sync.rs#L321-L339)) do not. In debug builds they panic, for a 0-byte blob and a 48 KiB blob alike. In release builds the two encoders disagree: the fsm encoder writes 64 bytes (the root pair) for the 48 KiB blob, the sync encoder writes 0, and both decoders reject the sync output with `ParentNotFound`.
 
@@ -106,9 +140,11 @@ The pre-order chunk iterator has `debug_assert!(!ranges.is_empty())` ([`iter.rs:
 
 **Upstream:** [bao-tree#81](https://github.com/n0-computer/bao-tree/issues/81)
 
-### 7. `Bitfield::total_bytes` overflows on a range past `size`
+### 8. `Bitfield::total_bytes` overflows on a range past `size`
 
 **iroh-blobs · Bug · Test:** [`bug_bitfield_total_bytes_underflow`](https://github.com/decdn/iroh-tests/blob/main/tests/bug_bitfield_total_bytes_underflow.rs), panics in debug.
+
+**Status:** fixed in iroh-blobs 0.104.0. The test fails at 0.103.0 and 0.103.1.
 
 `Bitfield::new` keeps a chunk range that starts past `size` as given ([`api/proto/bitfield.rs:132-138`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/api/proto/bitfield.rs#L132-L138)), and so does `Deserialize`, which goes through `new`. `total_bytes` then subtracts without a check ([`141-153`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/api/proto/bitfield.rs#L141-L153)): chunks `10..11` with `size` 100 panic with "attempt to subtract with overflow" in debug and return 18,446,744,073,709,541,476 in release. We have not seen a store's `observe()` produce such a bitfield; any bitfield decoded from bytes can carry one.
 
@@ -122,7 +158,7 @@ The pre-order chunk iterator has `debug_assert!(!ranges.is_empty())` ([`iter.rs:
 
 ## Behaviors behind a request
 
-### 8. A server accepts 0-RTT data without opting in
+### 9. A server accepts 0-RTT data without opting in
 
 **iroh · Behavior · Test:** [`behavior_iroh_server_accepts_0rtt_by_default`](https://github.com/decdn/iroh-tests/blob/main/tests/behavior_iroh_server_accepts_0rtt_by_default.rs), 20 of 20 early-data sends accepted and read.
 
@@ -136,7 +172,7 @@ iroh sets `max_early_data_size = u32::MAX` on every server TLS config ([`tls.rs:
 
 **Ask:** a per-endpoint or per-ALPN switch that sets `max_early_data_size = 0`, and a "resumed" or "early data received" flag a server can read without opting into 0-RTT.
 
-### 9. `Router::shutdown` waits forever on a stuck handler
+### 10. `Router::shutdown` waits forever on a stuck handler
 
 **iroh · Behavior · Test:** [`behavior_router_shutdown_unbounded`](https://github.com/decdn/iroh-tests/blob/main/tests/behavior_router_shutdown_unbounded.rs), still pending after 3 s; the endpoint never closes.
 
@@ -148,7 +184,7 @@ iroh sets `max_early_data_size = u32::MAX` on every server TLS config ([`tls.rs:
 
 **Ask:** a `Router::shutdown_with_timeout`, or close the endpoint even when a handler overruns a deadline.
 
-### 10. `status()` hides a partial blob's size
+### 11. `status()` hides a partial blob's size
 
 **iroh-blobs · Behavior · Test:** [`behavior_status_partial_size_unknown`](https://github.com/decdn/iroh-tests/blob/main/tests/behavior_status_partial_size_unknown.rs), on `MemStore` and `FsStore`.
 
@@ -162,7 +198,7 @@ With the first 16 chunks of a 256 KiB blob imported, `status()` returns `Partial
 
 **Ask:** have `BlobStatus::Partial` carry the claimed size with a validated flag, and add a cheap present-ranges query that does not load the entry.
 
-### 11. `await_completion` waits indefinitely on a partial blob
+### 12. `await_completion` waits indefinitely on a partial blob
 
 **iroh-blobs · Behavior · Test:** [`behavior_await_completion_hangs_on_partial`](https://github.com/decdn/iroh-tests/blob/main/tests/behavior_await_completion_hangs_on_partial.rs), pending after 3 s; resolves once the rest arrives.
 
@@ -174,7 +210,7 @@ With the first 16 chunks of a 256 KiB blob imported, `status()` returns `Partial
 
 **Ask:** document that `await_completion` waits for the blob to complete, and add an explicit snapshot call such as `observe(hash).current()`.
 
-### 12. Exporting an absent range fails like corruption
+### 13. Exporting an absent range fails like corruption
 
 **iroh-blobs · Behavior · Test:** [`behavior_export_bao_absent_range_error_kind`](https://github.com/decdn/iroh-tests/blob/main/tests/behavior_export_bao_absent_range_error_kind.rs), on `MemStore` and `FsStore`.
 
@@ -184,17 +220,17 @@ With chunk groups `0..16` and `32..48` imported, `export_bao` on the hole `16..3
 
 **Ask:** a typed "range not present" error from `export_bao`, raised before any bytes go out, as `export_ranges` already does.
 
-### 13. `MemStore::observe` on an unknown hash creates an entry
+### 14. `MemStore::observe` on an unknown hash creates an entry
 
 **iroh-blobs · Behavior · Test:** [`behavior_mem_observe_unknown_hash_creates_entry`](https://github.com/decdn/iroh-tests/blob/main/tests/behavior_mem_observe_unknown_hash_creates_entry.rs), `MemStore` only.
 
-`MemStore`'s `observe` calls `get_or_create_entry` ([`mem.rs:195-202`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/store/mem.rs#L195-L202), [`428-438`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/store/mem.rs#L428-L438)). After one `observe` on a hash the store has never seen, `status` changes from `NotFound` to `Partial { size: None }`, `list()` includes the hash, and `export_bao` fails with `LeafHashMismatch(0)` in place of not-found. `FsStore` leaves the hash `NotFound`. A read-only call changes state, and the two stores disagree.
+`MemStore`'s `observe` calls `get_or_create_entry` ([`mem.rs:195-202`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/store/mem.rs#L195-L202), [`428-438`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/store/mem.rs#L428-L438)). After one `observe` on a hash the store has never seen, `status` changes from `NotFound` to `Partial { size: None }` and `list()` includes the hash. `FsStore` leaves the hash `NotFound`. A read-only call changes state, and the two stores disagree. At 0.103.0 `export_bao` on such an entry also failed with `LeafHashMismatch(0)`; from 0.105.0 it returns `NotFound`, as `FsStore` does.
 
 **Workaround:** we call `status()` before `observe()`.
 
 **Ask:** make `observe` side-effect free on `MemStore`, matching `FsStore`.
 
-### 14. Awaiting `add_bytes` creates a persistent tag
+### 15. Awaiting `add_bytes` creates a persistent tag
 
 **iroh-blobs · Behavior · Test:** [`behavior_add_bytes_creates_named_tag`](https://github.com/decdn/iroh-tests/blob/main/tests/behavior_add_bytes_creates_named_tag.rs).
 
@@ -206,7 +242,7 @@ With chunk groups `0..16` and `32..48` imported, `export_bao` on the hole `16..3
 
 **Ask:** document the tagging default on `add_bytes`, and add `tags().list_for_hash(hash)` or `delete_for_hash(hash)`.
 
-### 15. Dropping an unfinished `RecvStream` stops the peer
+### 16. Dropping an unfinished `RecvStream` stops the peer
 
 **noq · Behavior · Test:** [`behavior_recv_stream_drop_sends_stop_sending`](https://github.com/decdn/iroh-tests/blob/main/tests/behavior_recv_stream_drop_sends_stop_sending.rs), peer sees `stopped() = Ok(Some(0))`.
 
@@ -218,7 +254,7 @@ With chunk groups `0..16` and `32..48` imported, `export_bao` on the hole `16..3
 
 **Ask:** document the implicit `STOP_SENDING(0)` on drop, and consider a `RecvStream::drain_to_fin(limit)` helper.
 
-### 16. With only an IPv4 port set, the IPv6 port is random
+### 17. With only an IPv4 port set, the IPv6 port is random
 
 **iroh · Behavior · Test:** [`behavior_ipv6_port_ephemeral_when_only_v4_set`](https://github.com/decdn/iroh-tests/blob/main/tests/behavior_ipv6_port_ephemeral_when_only_v4_set.rs), `bound_sockets() = [127.0.0.1:60328, [::]:53827]`.
 
@@ -232,7 +268,7 @@ The builder always adds the default IPv4 and IPv6 transports ([`endpoint.rs:193-
 
 ## API and build requests
 
-### 17. Public delete, on-demand GC and a GC shutdown
+### 18. Public delete, on-demand GC and a GC shutdown
 
 **iroh-blobs · API**
 
@@ -246,7 +282,7 @@ The builder always adds the default IPv4 and IPv6 transports ([`endpoint.rs:193-
 
 **Ask:** make `Blobs::delete` public (or add delete-if-unprotected), export `gc_run_once`, return an abort handle for the GC task, and report freed hashes and bytes per sweep. We described our use case on [iroh-blobs#235](https://github.com/n0-computer/iroh-blobs/issues/235).
 
-### 18. A reader for a partial blob's outboard
+### 19. A reader for a partial blob's outboard
 
 **iroh-blobs · API**
 
@@ -260,7 +296,7 @@ iroh-blobs holds a partial blob's outboard inside the store actor and exposes no
 
 **Ask:** a public `Outboard` or `AsyncSliceReader` over a partial entry, for example `Blobs::outboard(hash)`, or an import variant that yields the parent nodes it validates.
 
-### 19. A codec crate without the store
+### 20. A codec crate without the store
 
 **iroh-blobs / bao-tree · API**
 
@@ -270,7 +306,7 @@ Our CLI and client SDK speak the iroh-blobs wire format, but iroh-blobs brings r
 
 **Ask:** a store-free crate (for example `iroh-blobs-proto`) with `Hash`, `BlobFormat`, the block size, range helpers and the bao wire codec, or an iroh-blobs feature set that builds only those. Re-export `AsyncStreamReader` from bao-tree.
 
-### 20. Re-export the congestion controller configs
+### 21. Re-export the congestion controller configs
 
 **iroh · API**
 
@@ -280,7 +316,7 @@ iroh re-exports the `ControllerFactory` trait ([`endpoint.rs:107`](https://githu
 
 **Ask:** re-export `noq_proto::congestion::{Bbr3Config, CubicConfig, NewRenoConfig}` from `iroh::endpoint`.
 
-### 21. Forget a byte range
+### 22. Forget a byte range
 
 **iroh-blobs · API**
 
@@ -290,7 +326,7 @@ iroh-blobs can drop a whole blob through GC but not part of one. A cache under a
 
 **Ask:** `Blobs::forget_ranges(hash, ChunkRanges)`, which clears the range in the bitfield and outboard and hole-punches the data file in one step.
 
-### 22. A concurrency cap on `Router`
+### 23. A concurrency cap on `Router`
 
 **iroh · API**
 
@@ -302,7 +338,7 @@ iroh-blobs can drop a whole blob through GC but not part of one. A cache under a
 
 **Ask:** `Router::max_concurrent_connections`, answered with `Reject` when full, before the handshake.
 
-### 23. `Router` logs every handler error at WARN, without its chain
+### 24. `Router` logs every handler error at WARN, without its chain
 
 **iroh · API**
 
@@ -314,19 +350,19 @@ When `ProtocolHandler::accept` returns `Err`, `Router` logs it with `warn!("... 
 
 **Ask:** print the full chain, and make the level configurable or rate-limit the line.
 
-### 24. `Sync` bounds that need only `Send`
+### 25. `Sync` bounds that need only `Send`
 
 **iroh-blobs / iroh-io · API**
 
 - The GC [`ProtectCb`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/store/gc.rs#L169) future must be `Send + Sync`, but the store's own `list` and `status` futures are only `Send`. We spawn a task and bridge through a oneshot purely to satisfy the bound.
-- [`add_stream`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/api/blobs.rs#L273-L276) takes a `Send + Sync` stream, which forces `Sync` onto our public origin stream type.
-- `iroh_io::AsyncStreamReader` methods carry no `Send` bound, so a generic decode loop over it can never be proven `Send`. That pushed our fill path onto a thread with its own runtime, which is how we hit item 1.
+- [`add_stream`](https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/api/blobs.rs#L273-L276) took a `Send + Sync` stream, which forced `Sync` onto our public origin stream type. From 0.105.0 it takes a `Send` stream.
+- `iroh_io::AsyncStreamReader` methods carry no `Send` bound, so a generic decode loop over it can never be proven `Send`. That pushed our fill path onto a thread with its own runtime, which is how we hit item 2.
 
 **In deCDN:** [`cache/src/engine.rs:1073-1078`](https://github.com/decdn/decdn/blob/ef84c76aadb6e258c4aa019e06eb10b34f216282/crates/cache/src/engine.rs#L1073-L1078), [`cache/src/origin/mod.rs:65`](https://github.com/decdn/decdn/blob/ef84c76aadb6e258c4aa019e06eb10b34f216282/crates/cache/src/origin/mod.rs#L65)
 
-**Ask:** relax `ProtectCb` and `add_stream` to `Send`, and offer a `Send` variant of `AsyncStreamReader`.
+**Ask:** relax `ProtectCb` to `Send`, and offer a `Send` variant of `AsyncStreamReader`.
 
-### 25. Transport limits per ALPN
+### 26. Transport limits per ALPN
 
 **iroh · API**
 
@@ -338,7 +374,7 @@ When `ProtocolHandler::accept` returns `Err`, `Router` logs it with `warn!("... 
 
 **Ask:** per-ALPN overrides for at least the stream limits.
 
-### 26. A signal for "direct path ready"
+### 27. A signal for "direct path ready"
 
 **iroh · API**
 
@@ -350,7 +386,7 @@ We pick providers by RTT. On a cold dial the first exchange runs over the relay,
 
 **Ask:** a future that resolves when a direct path is selected or known to be impossible. Related: [iroh#4201](https://github.com/n0-computer/iroh/issues/4201).
 
-### 27. `presets::Minimal` sets no relay mode
+### 28. `presets::Minimal` sets no relay mode
 
 **iroh · Docs**
 
@@ -362,7 +398,7 @@ We pick providers by RTT. On a cold dial the first exchange runs over the relay,
 
 **Ask:** say on each preset what it sets and leaves unset.
 
-### 28. `genawaiter` brings an unmaintained crate
+### 29. `genawaiter` brings an unmaintained crate
 
 **bao-tree / iroh-blobs · Build**
 
@@ -377,17 +413,17 @@ We pick providers by RTT. On a cold dial the first exchange runs over the relay,
 We first wrote this list against iroh 1.0.0. Moving to 1.3.0 and writing the tests settled several items, and we dropped them:
 
 - **Fixed upstream:** net-report spans no longer open at WARN (iroh 1.0.1, [#4375](https://github.com/n0-computer/iroh/issues/4375)). iroh 1.3 ships stable `ed25519-dalek` 3.0.0 and `curve25519-dalek` 5.0.0.
-- **Already in iroh, and now in our code:** `Endpoint::home_relay_status()` with `RelayStatus::last_error` and `auth_denied_reason` replaced our TCP probe of relay hosts. `Router::incoming_filter` covers pre-handshake refusal (item 22 narrows to the cap). `AcceptError::from_boxed` keeps an error chain; we had flattened ours to a string.
-- **Not reproduced by a test:** `RecvStream::is_0rtt()` is documented as true only when the server opted into 0-RTT, and it read true in 20 of 20 runs once we did. An empty-range bao encoding does not validate against any root in release builds. `export_bao` on an absent range errors rather than returning zeros (item 12). `observe()` on an unknown hash reports not complete (item 13 covers what it does do).
+- **Already in iroh, and now in our code:** `Endpoint::home_relay_status()` with `RelayStatus::last_error` and `auth_denied_reason` replaced our TCP probe of relay hosts. `Router::incoming_filter` covers pre-handshake refusal (item 23 narrows to the cap). `AcceptError::from_boxed` keeps an error chain; we had flattened ours to a string.
+- **Not reproduced by a test:** `RecvStream::is_0rtt()` is documented as true only when the server opted into 0-RTT, and it read true in 20 of 20 runs once we did. An empty-range bao encoding does not validate against any root in release builds. `export_bao` on an absent range errors rather than returning zeros (item 13). `observe()` on an unknown hash reports not complete (item 14 covers what it does do).
 
 ## Patterns across these items
 
-Five themes account for most of the list.
+Five themes account for most of the list. Item 1, the one open bug, fits none of them: it comes from a client that dials several addresses at once, which QUIC's address validation does not expect.
 
-1. **Errors become hangs or silent success.** A source error hangs `add_stream` (3), a setup error hangs `FsStore::load` (2), a shutdown turns an export into `Ok` with 0 bytes (4), and a dropped runtime hangs `Endpoint::close` (1). Every hang we found sits on an error or teardown path, where tests rarely look.
-2. **Hidden runtime affinity.** Connection drivers, the GC task and the store actor run on whichever runtime was current when they started (1, 2, 17, 24). Item 1 was our most expensive production bug.
-3. **Partial blobs are second class.** Sizing, observing, exporting, outboard access and range removal (10, 11, 12, 13, 18, 21) assume a blob is either absent or complete. Serving while filling is the core of a CDN, and most of our cache code works around this.
-4. **Codec and store in one crate.** Light clients that only verify iroh-blobs ranges re-implement the codec (19).
-5. **Server defaults suit demos more than public services.** 0-RTT on for every ALPN, no connection cap, unbounded shutdown and unthrottled WARN lines (8, 9, 22, 23).
+1. **Errors become hangs or silent success.** A source error hangs `add_stream` (4), a setup error hangs `FsStore::load` (3), a shutdown turns an export into `Ok` with 0 bytes (5), and a dropped runtime hangs `Endpoint::close` (2). Every hang we found sits on an error or teardown path, where tests rarely look. All four are fixed now.
+2. **Hidden runtime affinity.** Connection drivers, the GC task and the store actor run on whichever runtime was current when they started (2, 3, 18, 25). Item 2 was our most expensive production bug.
+3. **Partial blobs are second class.** Sizing, observing, exporting, outboard access and range removal (11, 12, 13, 14, 19, 22) assume a blob is either absent or complete. Serving while filling is the core of a CDN, and most of our cache code works around this.
+4. **Codec and store in one crate.** Light clients that only verify iroh-blobs ranges re-implement the codec (20).
+5. **Server defaults suit demos more than public services.** 0-RTT on for every ALPN, no connection cap, unbounded shutdown and unthrottled WARN lines (9, 10, 23, 24).
 
 Thank you for iroh. The core transport, hole punching and verified streaming held up well at every stage, and 1.0 made the upgrade path smooth.

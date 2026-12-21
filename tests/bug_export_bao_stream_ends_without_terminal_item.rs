@@ -1,6 +1,9 @@
 //! `MemStore` export_bao ends without a `Done` or `Error` item when the store shuts down mid-export.
 //!
-//! Crate: iroh-blobs 0.103.0.
+//! Crate: iroh-blobs 0.103.0, where this was written.
+//!
+//! Status: fixed upstream. The test fails at iroh-blobs 0.103.0 and 0.103.1 and passes from iroh-blobs 0.104.0, so it
+//! passes at the current pins and stays as a regression test.
 //!
 //! Source:
 //! - `ExportBaoProgress::stream` forwards items until `rx.recv()` returns
@@ -21,7 +24,7 @@
 //!   in a task, call `shutdown()` right away, and assert the result is either
 //!   the full blob or `Err`, never `Ok` with fewer bytes.
 //!
-//! Observed at the pinned version: the stream ends after 4 items with a
+//! Observed at iroh-blobs 0.103.0: the stream ends after 4 items with a
 //! `Parent` as the last item, and `data_to_vec` returns `Ok` with 0 of
 //! 8388608 bytes. Both results repeat across three runs. `FsStore` finishes
 //! the export with `Done` before it shuts down, so it does not show this.

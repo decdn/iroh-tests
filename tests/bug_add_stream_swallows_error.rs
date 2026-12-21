@@ -1,6 +1,9 @@
 //! `Blobs::add_stream` discards an `Err` item from the input stream.
 //!
-//! Crate: iroh-blobs 0.103.0.
+//! Crate: iroh-blobs 0.103.0, where this was written.
+//!
+//! Status: fixed upstream. The test fails at iroh-blobs 0.103.0 and 0.103.1 and passes from iroh-blobs 0.104.0, so it
+//! passes at the current pins and stays as a regression test.
 //!
 //! Source: <https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/api/blobs.rs#L273-L313>
 //!
@@ -16,7 +19,7 @@
 //! `Err(io::Error)` and asserts that `.temp_tag().await` returns `Err` within
 //! 10 s, for a `MemStore` and an `FsStore`.
 //!
-//! Observed at the pinned version: both stores hang. `temp_tag()` is still
+//! Observed at iroh-blobs 0.103.0: both stores hang. `temp_tag()` is still
 //! pending after 10 s; it neither returns the source error nor imports the
 //! prefix.
 

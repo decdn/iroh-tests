@@ -1,6 +1,9 @@
 //! `FsStore::load` hangs forever when store setup fails, for example on a second open of the same dir.
 //!
-//! Crate: iroh-blobs 0.103.0.
+//! Crate: iroh-blobs 0.103.0, where this was written.
+//!
+//! Status: fixed upstream. The test fails at iroh-blobs 0.103.0 and 0.103.1 and passes from iroh-blobs 0.104.0, so it
+//! passes at the current pins and stays as a regression test.
 //!
 //! Source:
 //! - `load_with_opts` builds a dedicated runtime `rt`, moves it into
@@ -25,7 +28,7 @@
 //! failure cases: a second open of a directory whose store is still alive,
 //! and a root path that is a regular file.
 //!
-//! Observed at the pinned version: both tests fail; `load` is still pending
+//! Observed at iroh-blobs 0.103.0: both tests fail; `load` is still pending
 //! after 10 s.
 
 use std::time::Duration;

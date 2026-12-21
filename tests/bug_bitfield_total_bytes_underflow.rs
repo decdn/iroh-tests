@@ -1,6 +1,9 @@
 //! `Bitfield::total_bytes` underflows on a range that starts past `size`.
 //!
-//! Crate: iroh-blobs 0.103.0.
+//! Crate: iroh-blobs 0.103.0, where this was written.
+//!
+//! Status: fixed upstream. The test fails at iroh-blobs 0.103.0 and 0.103.1 and passes from iroh-blobs 0.104.0, so it
+//! passes at the current pins and stays as a regression test.
 //!
 //! Source: <https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/api/proto/bitfield.rs#L141-L153>
 //!
@@ -20,7 +23,7 @@
 //! `total_bytes()` returns 0 without a panic, since no byte of chunk 10 lies
 //! below byte 100.
 //!
-//! Observed at the pinned version: in a debug build `total_bytes()` panics with
+//! Observed at iroh-blobs 0.103.0: in a debug build `total_bytes()` panics with
 //! "attempt to subtract with overflow" at bitfield.rs L150; in a release build
 //! (`cargo test --release`) it returns 18446744073709541476 (`100 - 10240`
 //! wrapped).

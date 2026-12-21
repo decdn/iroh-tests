@@ -1,6 +1,9 @@
 //! `Hash::from_str` panics on wrong-length input instead of returning `Err`.
 //!
-//! Crate: iroh-blobs 0.103.0.
+//! Crate: iroh-blobs 0.103.0, where this was written.
+//!
+//! Status: fixed upstream. The test fails at iroh-blobs 0.103.0 and 0.103.1 and passes from iroh-blobs 0.104.0, so it
+//! passes at the current pins and stays as a regression test.
 //!
 //! Source: <https://github.com/n0-computer/iroh-blobs/blob/e82cbdcbdac9a78033174aad55e3199b2cf4c0dc/src/hash.rs#L151-L172>
 //!
@@ -13,7 +16,7 @@
 //! The test parses a set of malformed strings and asserts each one returns
 //! `Err` without a panic.
 //!
-//! Observed at the pinned version (data-encoding 2.11.1): all seven malformed
+//! Observed at iroh-blobs 0.103.0 (data-encoding 2.11.1): all seven malformed
 //! inputs panic with `assertion left == right failed` inside `decode_mut`
 //! (for example 53 chars: `left: Ok(32), right: Ok(33)`). Only a length of
 //! exactly 64 takes the hex branch, so a 63- or 65-char hex string goes to the
