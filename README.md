@@ -31,6 +31,10 @@ cargo test --no-fail-fast
 cargo test --test bug_endpoint_close_after_runtime_drop -- --nocapture
 ```
 
+```bash
+cargo test --test bug_retry_token_two_source_addresses -- --ignored --nocapture  # random-loss runs, about a minute
+```
+
 The full run takes about 35 s, most of it in the dials of the `Retry` test. All networking is
 local: endpoints bind 127.0.0.1 with relays disabled. The `Retry` test also binds 127.0.0.3
 and 127.0.0.5, which Linux routes to loopback; on macOS, add them as aliases of `lo0` first.
@@ -39,7 +43,7 @@ and 127.0.0.5, which Linux routes to loopback; on macOS, add them as aliases of 
 
 | Test | Crate | What goes wrong |
 | --- | --- | --- |
-| [`bug_retry_token_two_source_addresses`](tests/bug_retry_token_two_source_addresses.rs) | noq / iroh | A client that sends its first flight from two source addresses fails with `INVALID_TOKEN` when the server answers both with a `Retry` (20 of 20 dials with one lost Initial). A second `Retry`, which the client then discards, still moves its handshake path. |
+| [`bug_retry_token_two_source_addresses`](tests/bug_retry_token_two_source_addresses.rs) | noq / iroh | A client that sends its first flight from two source addresses fails with `INVALID_TOKEN` when the server answers both with a `Retry` (20 of 20 dials with one lost Initial; 1-2% of dials with 10% random loss, in two tests that run with `--ignored`). A second `Retry`, which the client then discards, still moves its handshake path. |
 
 ## Fixed upstream (pass today)
 

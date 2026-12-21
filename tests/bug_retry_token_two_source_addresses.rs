@@ -25,9 +25,8 @@
 //! Step 4 needs the client to be in the Initial phase when the second `Retry` lands:
 //! once a Handshake packet authenticates, `allow_server_migration` is false and the
 //! late `Retry` is dropped. Loss of the Initial that carries the token keeps the client
-//! there until its retransmission timer fires. With 10% random loss on both paths and
-//! no other fault, 10 of 200 dials failed this way. With no loss at all, the race lost
-//! 1 of 20 dials on loopback.
+//! there until its retransmission timer fires, so random loss is enough. With no loss
+//! at all, the race lost 1 of 20 dials on loopback.
 //!
 //! Skipping the migration for a `Retry` alone is not a fix. Path 0 then keeps the
 //! address iroh maps the remote to, and iroh sends the Initial with token A to every
@@ -56,9 +55,16 @@
 //! Observed at 1.7.0 on Linux loopback: 20 of 20 dials fail with "received an invalid
 //! Retry Token in a client Initial". The control runs the same faults over path A
 //! alone and connects 20 of 20: the retransmission goes back to A.
+//!
+//! Two more tests, ignored by default, drop 10% of datagrams at random in each direction
+//! in place of the two fixed faults, over 200 dials. Run them with `--ignored`; they take
+//! about a minute. The two-path test asserts that no dial fails with `INVALID_TOKEN`; a
+//! plain timeout can come from the loss alone and does not count. Observed at 1.7.0 on
+//! Linux loopback: 2 and 4 of 200 dials failed with `INVALID_TOKEN` in two runs, and an
+//! earlier version of this harness saw 10 of 200. The one-path control saw none.
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -70,6 +76,8 @@ use tokio::task::AbortHandle;
 
 const ALPN: &[u8] = b"iroh-tests/retry-two-sources";
 const DIALS: usize = 20;
+/// Dials of the random-loss tests: enough to see a failure rate of a few percent.
+const LOSSY_DIALS: usize = 200;
 const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What a forwarder does to the datagrams the client sends towards the server.
@@ -79,18 +87,43 @@ struct Faults {
     delay: Duration,
     /// How many datagrams it drops after it passes a `Retry` back to the client.
     drop_after_retry: usize,
+    /// The share of datagrams it drops at random, in each direction.
+    loss: f64,
 }
 
 /// Path A: lose the Initial that carries the token.
 const LOSE_TOKEN_FLIGHT: Faults = Faults {
     delay: Duration::ZERO,
     drop_after_retry: 2,
+    loss: 0.0,
 };
 /// Path B: arrive after path A.
 const LATE: Faults = Faults {
     delay: Duration::from_millis(20),
     drop_after_retry: 0,
+    loss: 0.0,
 };
+/// Either path in the random-loss tests: no fixed order, 10% loss each way.
+const LOSSY: Faults = Faults {
+    delay: Duration::ZERO,
+    drop_after_retry: 0,
+    loss: 0.1,
+};
+
+/// Whether to drop a datagram, with probability `loss`. A SplitMix64 stream, seeded per
+/// dial and path: the drops are the same in every run, though the timing is not.
+fn lose(state: &AtomicU64, loss: f64) -> bool {
+    if loss <= 0.0 {
+        return false;
+    }
+    let mut z = state
+        .fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed)
+        .wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^= z >> 31;
+    ((z >> 11) as f64 / (1u64 << 53) as f64) < loss
+}
 
 /// Whether `datagram` starts with a QUIC v1 `Retry` packet (RFC 9000 § 17.2.5).
 fn is_retry(datagram: &[u8]) -> bool {
@@ -112,16 +145,28 @@ impl Drop for Forwarder {
     }
 }
 
-async fn forwarder(source: Ipv4Addr, server: SocketAddr, faults: Faults) -> Result<Forwarder> {
+/// `seed` starts the forwarder's loss stream.
+async fn forwarder(
+    source: Ipv4Addr,
+    server: SocketAddr,
+    faults: Faults,
+    seed: u64,
+) -> Result<Forwarder> {
     let front = Arc::new(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?);
     let back = Arc::new(UdpSocket::bind((source, 0)).await?);
     let addr = front.local_addr()?;
     let client = Arc::new(Mutex::new(None::<SocketAddr>));
     let to_drop = Arc::new(AtomicUsize::new(0));
+    let rng = Arc::new(AtomicU64::new(seed));
 
     let to_server = tokio::spawn({
-        let (front, back, client, to_drop) =
-            (front.clone(), back.clone(), client.clone(), to_drop.clone());
+        let (front, back, client, to_drop, rng) = (
+            front.clone(),
+            back.clone(),
+            client.clone(),
+            to_drop.clone(),
+            rng.clone(),
+        );
         async move {
             let mut buf = vec![0u8; 65536];
             while let Ok((len, from)) = front.recv_from(&mut buf).await {
@@ -130,6 +175,9 @@ async fn forwarder(source: Ipv4Addr, server: SocketAddr, faults: Faults) -> Resu
                     .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                     .is_ok()
                 {
+                    continue;
+                }
+                if lose(&rng, faults.loss) {
                     continue;
                 }
                 let datagram = buf[..len].to_vec();
@@ -144,6 +192,9 @@ async fn forwarder(source: Ipv4Addr, server: SocketAddr, faults: Faults) -> Resu
     let to_client = tokio::spawn(async move {
         let mut buf = vec![0u8; 65536];
         while let Ok((len, _)) = back.recv_from(&mut buf).await {
+            if lose(&rng, faults.loss) {
+                continue;
+            }
             if is_retry(&buf[..len]) {
                 to_drop.store(faults.drop_after_retry, Ordering::SeqCst);
             }
@@ -197,15 +248,16 @@ async fn retrying_server() -> Result<(Endpoint, SocketAddr)> {
     Ok((server, addr))
 }
 
-/// Dial `DIALS` times, each from a new client over new forwarders with `paths`, and
+/// Dial `dials` times, each from a new client over new forwarders with `paths`, and
 /// return the error of each failed dial.
-async fn dial_all(paths: &[(Ipv4Addr, Faults)]) -> Result<Vec<String>> {
+async fn dial_all(paths: &[(Ipv4Addr, Faults)], dials: usize) -> Result<Vec<String>> {
     let (server, server_addr) = retrying_server().await?;
     let mut failures = Vec::new();
-    for i in 0..DIALS {
+    for i in 0..dials {
         let mut forwarders = Vec::new();
         for (source, faults) in paths {
-            forwarders.push(forwarder(*source, server_addr, *faults).await?);
+            let seed = (i as u64) << 8 | u64::from(source.octets()[3]);
+            forwarders.push(forwarder(*source, server_addr, *faults, seed).await?);
         }
         let addr = forwarders
             .iter()
@@ -224,8 +276,8 @@ async fn dial_all(paths: &[(Ipv4Addr, Faults)]) -> Result<Vec<String>> {
     Ok(failures)
 }
 
-fn report(case: &str, failures: &[String]) {
-    println!("{case}: {} of {DIALS} dials failed", failures.len());
+fn report(case: &str, dials: usize, failures: &[String]) {
+    println!("{case}: {} of {dials} dials failed", failures.len());
     for failure in failures.iter().take(3) {
         println!("  {failure}");
     }
@@ -236,8 +288,8 @@ const B: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 5);
 
 #[tokio::test(flavor = "multi_thread")]
 async fn second_retry_does_not_redirect_the_handshake() -> Result<()> {
-    let failures = dial_all(&[(A, LOSE_TOKEN_FLIGHT), (B, LATE)]).await?;
-    report("two source addresses", &failures);
+    let failures = dial_all(&[(A, LOSE_TOKEN_FLIGHT), (B, LATE)], DIALS).await?;
+    report("two source addresses", DIALS, &failures);
     assert!(
         failures.is_empty(),
         "{} of {DIALS} dials failed",
@@ -248,8 +300,38 @@ async fn second_retry_does_not_redirect_the_handshake() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn control_one_source_address() -> Result<()> {
-    let failures = dial_all(&[(A, LOSE_TOKEN_FLIGHT)]).await?;
-    report("one source address", &failures);
+    let failures = dial_all(&[(A, LOSE_TOKEN_FLIGHT)], DIALS).await?;
+    report("one source address", DIALS, &failures);
     assert!(failures.is_empty());
+    Ok(())
+}
+
+/// The failures that this bug causes: the server's `INVALID_TOKEN` close.
+fn invalid_token(failures: &[String]) -> usize {
+    failures
+        .iter()
+        .filter(|f| f.contains("invalid Retry Token"))
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "200 dials with random loss; run with --ignored"]
+async fn random_loss_two_source_addresses() -> Result<()> {
+    let failures = dial_all(&[(A, LOSSY), (B, LOSSY)], LOSSY_DIALS).await?;
+    report("10% loss, two source addresses", LOSSY_DIALS, &failures);
+    let bad = invalid_token(&failures);
+    assert_eq!(
+        bad, 0,
+        "{bad} of {LOSSY_DIALS} dials failed with INVALID_TOKEN"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "200 dials with random loss; run with --ignored"]
+async fn control_random_loss_one_source_address() -> Result<()> {
+    let failures = dial_all(&[(A, LOSSY)], LOSSY_DIALS).await?;
+    report("10% loss, one source address", LOSSY_DIALS, &failures);
+    assert_eq!(invalid_token(&failures), 0);
     Ok(())
 }
